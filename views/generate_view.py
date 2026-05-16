@@ -2,7 +2,7 @@ import time
 
 import streamlit as st
 
-from database.db import save_content, update_content_results
+from database.db import get_content_by_id, save_content, update_content_results
 from services.ai_service import (
     generate_content_stream,
     analyze_title_stream,
@@ -159,8 +159,11 @@ def render_generate_page():
                     key="btn_analyze",
                 ):
                     _platform = platform
-                    if st.session_state.get("selected_history"):
-                        _platform = st.session_state.selected_history.get("platform", platform)
+                    cid = st.session_state.get("current_content_id")
+                    if cid:
+                        row = get_content_by_id(st.session_state.user_id, cid)
+                        if row:
+                            _platform = row.get("platform") or platform
                     buffer = _stream_to_placeholder(
                         analyze_title_stream(st.session_state.result, _platform),
                         analyze_stream,
@@ -261,13 +264,3 @@ def render_generate_page():
                     key_prefix="opt",
                 )
                 st.markdown("</div>", unsafe_allow_html=True)
-
-    if st.session_state.selected_history:
-        with st.container(border=True):
-            st.markdown("## 历史记录详情")
-            st.write(f"时间：{st.session_state.selected_history['time']}")
-            st.write(f"平台：{st.session_state.selected_history['platform']}")
-            render_section_cards(
-                st.session_state.selected_history["result"],
-                key_prefix="history",
-            )

@@ -1,13 +1,13 @@
 import streamlit as st
 
 from database.db import delete_content, get_content_by_id, search_contents
-from utils.helpers import render_section_cards
+from utils.helpers import open_content_detail, render_section_cards
 
 
 # ---------- callbacks ----------
 
 def _on_view_detail(content_id):
-    st.session_state.selected_content_detail = int(content_id)
+    open_content_detail(content_id)
 
 
 def _on_back_to_list():
@@ -24,11 +24,7 @@ def _on_delete(content_id):
     delete_content(cid)
     if st.session_state.get("selected_content_detail") == cid:
         st.session_state.selected_content_detail = None
-    if (
-        st.session_state.get("selected_history")
-        and st.session_state.selected_history.get("id") == cid
-    ):
-        st.session_state.selected_history = None
+    st.session_state.selected_history = None
     if st.session_state.get("current_content_id") == cid:
         st.session_state.current_content_id = None
     st.session_state["__deleted_flash__"] = True

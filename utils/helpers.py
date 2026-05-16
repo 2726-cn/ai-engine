@@ -132,54 +132,75 @@ def render_sidebar_user():
         st.rerun()
 
 
+def load_content_into_session(content_id):
+    """Load a saved record into the content-generation workflow state."""
+    row = get_content_by_id(st.session_state.user_id, content_id)
+    if not row:
+        return None
+    st.session_state.current_content_id = content_id
+    st.session_state.result = row["result"] or ""
+    st.session_state.score_result = row.get("title_analysis") or ""
+    st.session_state.operation_result = row.get("operation_advice") or ""
+    st.session_state.optimized_result = row.get("optimized_content") or ""
+    st.session_state.has_generated = bool((row["result"] or "").strip())
+    st.session_state.has_analyzed = bool((row.get("title_analysis") or "").strip())
+    st.session_state.has_operation = bool((row.get("operation_advice") or "").strip())
+    return row
+
+
+def open_content_detail(content_id):
+    """Navigate to 内容管理 detail view (same as clicking 详情 in the list)."""
+    st.session_state.selected_content_detail = int(content_id)
+    st.session_state.current_page = "内容管理"
+    st.session_state.selected_history = None
+    load_content_into_session(content_id)
+
+
 def render_sidebar_history():
     st.sidebar.title("历史记录")
 
     history = get_history(st.session_state.user_id)
 
     for index, item in enumerate(history):
-        content_id, topic, platform, result, created_at = item
-
-        if st.sidebar.button(topic, key=f"history_{index}"):
-            row = get_content_by_id(st.session_state.user_id, content_id)
-            res = row["result"] if row else result
-            st.session_state.selected_history = {
-                "id": content_id,
-                "topic": topic,
-                "platform": platform,
-                "result": res,
-                "time": created_at,
-            }
-            if row:
-                st.session_state.current_content_id = content_id
-                st.session_state.result = row["result"] or ""
-                st.session_state.score_result = row["title_analysis"] or ""
-                st.session_state.operation_result = (
-                    row["operation_advice"] or ""
-                )
-                st.session_state.optimized_result = (
-                    row["optimized_content"] or ""
-                )
-                st.session_state.has_generated = bool(
-                    (row["result"] or "").strip()
-                )
-                st.session_state.has_analyzed = bool(
-                    (row["title_analysis"] or "").strip()
-                )
-                st.session_state.has_operation = bool(
-                    (row["operation_advice"] or "").strip()
-                )
+        content_id, topic, _platform, _result, _created_at = item
+        st.sidebar.button(
+            topic,
+            key=f"history_{content_id}_{index}",
+            use_container_width=True,
+            on_click=open_content_detail,
+            args=(content_id,),
+        )
 
 
 _TAG_REGEX = re.compile(r"(?<![\w&])#([^\s#，。！？、,.\!\?]{1,30})")
+_LIST_LINE_RE = re.compile(r"^(\d+\.\s|[-*+]\s)")
+
+
+def _is_markdown_list_line(line: str) -> bool:
+    """True for markdown list items (unordered or ordered)."""
+    return bool(_LIST_LINE_RE.match(line.lstrip()))
+
+
+def _is_primarily_tag_line(line: str) -> bool:
+    """True when the line is mostly hashtags (not a markdown H1 title)."""
+    s = line.strip()
+    if not s or s.startswith("##"):
+        return False
+    tags = _TAG_REGEX.findall(s)
+    if not tags:
+        return False
+    remainder = _TAG_REGEX.sub("", s)
+    remainder = re.sub(r"[\s，、,;；：:]+", "", remainder)
+    return not remainder or len(tags) >= 2
+
+
+def _chip_sub(match: re.Match) -> str:
+    return f'<span class="tag-chip">#{html.escape(match.group(1))}</span>'
 
 
 def _decorate_tags(html_text: str) -> str:
     """Wrap leading-# hashtags as styled chips inside already-escaped HTML."""
-    return _TAG_REGEX.sub(
-        lambda m: f'<span class="tag-chip">#{html.escape(m.group(1))}</span>',
-        html_text,
-    )
+    return _TAG_REGEX.sub(_chip_sub, html_text)
 
 
 def parse_sections(markdown_text: str):
@@ -220,15 +241,15 @@ def render_section_cards(markdown_text: str, key_prefix: str = "sec"):
     if not sections:
         return
 
-    for idx, (title, body) in enumerate(sections):
+    for _idx, (title, body) in enumerate(sections):
+        processed_body = _inject_tag_chips(body)
         st.markdown(
             f'<div class="section-card">'
             f'<div class="section-card-title gradient-text">{html.escape(title)}</div>'
-            f'<div class="section-card-body">',
+            f'<div class="section-card-body">\n\n{processed_body}\n\n</div>'
+            f"</div>",
             unsafe_allow_html=True,
         )
-        st.markdown(_inject_tag_chips(body), unsafe_allow_html=True)
-        st.markdown("</div></div>", unsafe_allow_html=True)
 
     render_copy_card(
         markdown_text,
@@ -240,20 +261,25 @@ def render_section_cards(markdown_text: str, key_prefix: str = "sec"):
 
 def _inject_tag_chips(markdown_body: str) -> str:
     """
-    Replace `#tag` tokens with styled chips, but only on lines that look like
-    tag lines (avoids hijacking markdown headings like '## 热门标签').
+    Replace `#tag` tokens with styled chips on safe lines only.
+
+    Streamlit markdown does not render raw HTML inside list items, so bullets
+    that contain `#标签` must stay plain text. Paragraph / tag-only lines get chips.
     """
     lines = markdown_body.splitlines()
     out_lines = []
     for line in lines:
-        if line.lstrip().startswith("#") and not line.lstrip().startswith("##"):
-            # Could be a heading like '# Foo'; skip transformation for safety
+        stripped = line.lstrip()
+        if _is_markdown_list_line(line):
             out_lines.append(line)
             continue
-        out_lines.append(_TAG_REGEX.sub(
-            lambda m: f'<span class="tag-chip">#{m.group(1)}</span>',
-            line,
-        ))
+        if stripped.startswith("#") and not stripped.startswith("##"):
+            if _is_primarily_tag_line(line):
+                out_lines.append(_TAG_REGEX.sub(_chip_sub, line))
+            else:
+                out_lines.append(line)
+            continue
+        out_lines.append(_TAG_REGEX.sub(_chip_sub, line))
     return "\n".join(out_lines)
 
 
